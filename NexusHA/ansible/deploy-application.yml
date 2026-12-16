@@ -1,0 +1,41 @@
+---
+- name: NexusHA Automated Application Deployment
+  hosts: site_a
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Deploy Nginx application
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - apply
+          - -f
+          - /home/hanan/NexusHA/kubernetes/nginx-deployment.yaml
+
+    - name: Configure Nginx service
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - apply
+          - -f
+          - /home/hanan/NexusHA/kubernetes/nginx-service.yaml
+
+    - name: Wait for Nginx deployment
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - rollout
+          - status
+          - deployment/nginx
+          - -n
+          - nexusha
+          - --timeout=120s
+      changed_when: false
+
+    - name: Display deployment success
+      ansible.builtin.debug:
+        msg: "NexusHA Nginx application deployed successfully through Ansible."

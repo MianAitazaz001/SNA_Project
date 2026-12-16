@@ -1,0 +1,191 @@
+---
+- name: NexusHA Self-Healing Operations
+  hosts: site_a
+  become: true
+  gather_facts: false
+  vars:
+    nexusha_root: "{{ playbook_dir | dirname }}"
+    k8s_namespace: nexusha
+    k8s_deployment: nginx
+    desired_replicas: 2
+    nodeport_url: "http://127.0.0.1:30080/"
+
+  tasks:
+    - name: Ensure NexusHA network service is active
+      ansible.builtin.systemd:
+        name: nexusha-network.service
+        enabled: true
+        state: started
+      register: network_service_state
+      ignore_errors: true
+
+    - name: Verify Site A to Site B network connectivity
+      ansible.builtin.command:
+        argv:
+          - ip
+          - netns
+          - exec
+          - site-a
+          - ping
+          - -c
+          - "2"
+          - -W
+          - "2"
+          - 10.20.1.10
+      register: site_ping
+      changed_when: false
+      failed_when: false
+
+    - name: Recover simulated multi-site network if connectivity failed
+      ansible.builtin.command:
+        argv:
+          - bash
+          - "{{ nexusha_root }}/scripts/setup-network.sh"
+      when: site_ping.rc != 0
+
+    - name: Re-verify Site A to Site B connectivity after network recovery
+      ansible.builtin.command:
+        argv:
+          - ip
+          - netns
+          - exec
+          - site-a
+          - ping
+          - -c
+          - "2"
+          - -W
+          - "2"
+          - 10.20.1.10
+      changed_when: false
+      when: site_ping.rc != 0
+
+    - name: Ensure K3s service is running
+      ansible.builtin.systemd:
+        name: k3s
+        enabled: true
+        state: started
+
+    - name: Ensure nexusha namespace exists
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - create
+          - namespace
+          - "{{ k8s_namespace }}"
+      register: ns_create
+      changed_when: ns_create.rc == 0
+      failed_when: ns_create.rc != 0 and ('AlreadyExists' not in ns_create.stderr)
+
+    - name: Enforce Nginx Deployment, Service, and PodDisruptionBudget
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - apply
+          - -f
+          - "{{ item }}"
+      loop:
+        - "{{ nexusha_root }}/kubernetes/nginx-deployment.yaml"
+        - "{{ nexusha_root }}/kubernetes/nginx-service.yaml"
+        - "{{ nexusha_root }}/kubernetes/nginx-pdb.yaml"
+
+    - name: Detect unhealthy Nginx pods
+      ansible.builtin.shell: |
+        k3s kubectl get pods -n {{ k8s_namespace }} -l app=nginx --no-headers | awk '$3 ~ /CrashLoopBackOff|Error|ImagePullBackOff|ErrImagePull|Unknown|Evicted/ {print $1}'
+      register: unhealthy_pods
+      changed_when: false
+
+    - name: Delete unhealthy pods to trigger Kubernetes self-healing
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - delete
+          - pod
+          - "{{ item }}"
+          - -n
+          - "{{ k8s_namespace }}"
+          - --grace-period=5
+          - --wait=false
+      loop: "{{ unhealthy_pods.stdout_lines }}"
+      when: unhealthy_pods.stdout_lines | length > 0
+
+    - name: Check current replica count
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - get
+          - deployment
+          - "{{ k8s_deployment }}"
+          - -n
+          - "{{ k8s_namespace }}"
+          - -o
+          - "jsonpath={.spec.replicas}"
+      register: current_replicas
+      changed_when: false
+
+    - name: Restore desired replica count if drifted
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - scale
+          - "deployment/{{ k8s_deployment }}"
+          - -n
+          - "{{ k8s_namespace }}"
+          - "--replicas={{ desired_replicas }}"
+      when: (current_replicas.stdout | default('0') | int) < (desired_replicas | int)
+
+    - name: Wait for healthy rollout status
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - rollout
+          - status
+          - "deployment/{{ k8s_deployment }}"
+          - -n
+          - "{{ k8s_namespace }}"
+          - --timeout=120s
+      changed_when: false
+
+    - name: Probe Nginx NodePort service endpoint
+      ansible.builtin.uri:
+        url: "{{ nodeport_url }}"
+        method: GET
+        status_code: 200
+        timeout: 5
+      register: http_probe
+      ignore_errors: true
+
+    - name: Restart Nginx deployment if HTTP probe failed
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - rollout
+          - restart
+          - "deployment/{{ k8s_deployment }}"
+          - -n
+          - "{{ k8s_namespace }}"
+      when: http_probe is failed
+
+    - name: Wait for rollout after recovery restart
+      ansible.builtin.command:
+        argv:
+          - k3s
+          - kubectl
+          - rollout
+          - status
+          - "deployment/{{ k8s_deployment }}"
+          - -n
+          - "{{ k8s_namespace }}"
+          - --timeout=120s
+      changed_when: false
+      when: http_probe is failed
+
+    - name: Display self-healing summary
+      ansible.builtin.debug:
+        msg: "NexusHA self-healing operations completed. Network, K3s, and {{ desired_replicas }} Nginx replicas verified."

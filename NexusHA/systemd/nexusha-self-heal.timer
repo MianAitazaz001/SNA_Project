@@ -1,0 +1,11 @@
+[Unit]
+Description=Run NexusHA Self-Healing Check Every Minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=nexusha-self-heal.service
+
+[Install]
+WantedBy=timers.target

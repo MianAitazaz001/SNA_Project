@@ -1,0 +1,14 @@
+[Unit]
+Description=NexusHA Self-Healing Watchdog Service
+After=network-online.target nexusha-network.service k3s.service
+Wants=nexusha-network.service k3s.service
+
+[Service]
+Type=oneshot
+Environment=NEXUSHA_ROOT=/opt/NexusHA
+ExecStart=/opt/NexusHA/scripts/self-heal.sh
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
