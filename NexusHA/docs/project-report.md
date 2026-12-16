@@ -48,18 +48,6 @@ Ansible automates:
 ### 7. Self-Healing
 Kubernetes automatically recreates deleted Nginx pods through the Deployment controller and maintains the desired replica count.
 
-To extend self-healing beyond basic pod recreation, NexusHA implements a multi-layer self-healing architecture:
-1. **Container & Pod Level (`kubernetes/nginx-deployment.yaml`, `kubernetes/nginx-pdb.yaml`):**
-   - `startupProbe`, `readinessProbe`, and `livenessProbe` automatically detect stalled or unhealthy Nginx containers and trigger kubelet restarts.
-   - Resource requests/limits prevent resource exhaustion, `RollingUpdate` (`maxUnavailable: 0`) ensures zero-downtime replacement, and `PodDisruptionBudget` (`minAvailable: 1`) prevents all replicas from being evicted simultaneously.
-2. **Infrastructure & Workload Watchdog (`scripts/self-heal.sh` & `systemd/nexusha-self-heal.timer`):**
-   - Periodically checks multi-site Linux network namespaces and `site-a` -> `site-b` ping connectivity, restarting `nexusha-network.service` or running `scripts/setup-network.sh` if a link fails.
-   - Verifies the `k3s` systemd service and API server, restores missing Deployment/Service/PDB resources, deletes pods stuck in `CrashLoopBackOff`/`Error`/`ImagePullBackOff`/`Evicted`, restores replica drift, and probes `http://127.0.0.1:30080/`.
-3. **Ansible Self-Healing Playbook (`ansible/self-healing.yml`):**
-   - Automates end-to-end network, K3s, pod health, replica enforcement, and HTTP probe recovery via `ansible-playbook self-healing.yml`.
-4. **Automated Failure Testing (`scripts/test-self-healing.sh`):**
-   - Deletes an active Nginx pod, measures recovery time until `2/2` replicas are ready, and runs the full self-healing verification suite.
-
 ### 8. Load Balancing
 The Kubernetes Service distributes incoming connections between the available Nginx pods.
 

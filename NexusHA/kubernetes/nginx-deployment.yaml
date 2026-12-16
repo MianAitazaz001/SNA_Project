@@ -5,11 +5,6 @@ metadata:
   namespace: nexusha
 spec:
   replicas: 2
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
   selector:
     matchLabels:
       app: nginx
@@ -18,44 +13,23 @@ spec:
       labels:
         app: nginx
     spec:
-      restartPolicy: Always
-      terminationGracePeriodSeconds: 15
       containers:
         - name: nginx
           image: nginx:alpine
           ports:
             - containerPort: 80
-          resources:
-            requests:
-              cpu: "50m"
-              memory: "64Mi"
-            limits:
-              cpu: "200m"
-              memory: "128Mi"
-          startupProbe:
-            httpGet:
-              path: /
-              port: 80
-            periodSeconds: 5
-            timeoutSeconds: 2
-            failureThreshold: 6
           readinessProbe:
             httpGet:
               path: /
               port: 80
             initialDelaySeconds: 5
             periodSeconds: 5
-            timeoutSeconds: 2
-            successThreshold: 1
-            failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /
               port: 80
             initialDelaySeconds: 15
             periodSeconds: 10
-            timeoutSeconds: 2
-            failureThreshold: 3
           volumeMounts:
             - name: nginx-page
               mountPath: /usr/share/nginx/html/index.html
